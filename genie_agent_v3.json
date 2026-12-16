@@ -1,0 +1,197 @@
+{
+ "version": 2,
+ "config": {
+  "sample_questions": [
+   {
+    "id": "10000000000000000000000000000001",
+    "question": [
+     "What is the latest voyage for vessel V0006?"
+    ]
+   },
+   {
+    "id": "10000000000000000000000000000002",
+    "question": [
+     "Which voyage of vessel V0010 loaded at Fujairah?"
+    ]
+   },
+   {
+    "id": "10000000000000000000000000000003",
+    "question": [
+     "List voyages that discharged in Rotterdam in 2026"
+    ]
+   },
+   {
+    "id": "10000000000000000000000000000004",
+    "question": [
+     "Which ports did the fleet discharge at most often in 2026?"
+    ]
+   }
+  ]
+ },
+ "data_sources": {
+  "tables": [
+   {
+    "identifier": "acme_catalog.docfinder.ports",
+    "column_configs": [
+     {
+      "column_name": "country",
+      "enable_entity_matching": true
+     },
+     {
+      "column_name": "port_code",
+      "description": [
+       "5-character UN/LOCODE, the portCode used in portal URLs"
+      ],
+      "synonyms": [
+       "LOCODE",
+       "UN/LOCODE",
+       "port code"
+      ]
+     },
+     {
+      "column_name": "port_name",
+      "enable_entity_matching": true,
+      "enable_format_assistance": true,
+      "synonyms": [
+       "port",
+       "terminal"
+      ]
+     }
+    ]
+   },
+   {
+    "identifier": "acme_catalog.docfinder.vessels",
+    "column_configs": [
+     {
+      "column_name": "imo",
+      "description": [
+       "7-digit IMO number"
+      ],
+      "synonyms": [
+       "IMO number"
+      ]
+     },
+     {
+      "column_name": "vessel_name",
+      "enable_entity_matching": true,
+      "enable_format_assistance": true,
+      "synonyms": [
+       "ship",
+       "vessel"
+      ]
+     }
+    ]
+   },
+   {
+    "identifier": "acme_catalog.docfinder.voyages",
+    "column_configs": [
+     {
+      "column_name": "discharge_port",
+      "enable_entity_matching": true,
+      "enable_format_assistance": true
+     },
+     {
+      "column_name": "load_port",
+      "enable_entity_matching": true,
+      "enable_format_assistance": true
+     },
+     {
+      "column_name": "status",
+      "enable_entity_matching": true,
+      "enable_format_assistance": true
+     }
+    ]
+   }
+  ]
+ },
+ "instructions": {
+  "sql_functions": [
+   {
+    "id": "40000000000000000000000000000001",
+    "identifier": "acme_catalog.docfinder.find_links_v2"
+   }
+  ],
+  "example_question_sqls": [
+   {
+    "id": "20000000000000000000000000000001",
+    "question": [
+     "what is the latest voyage for vessel V0006?"
+    ],
+    "sql": [
+     "SELECT voyages.voyage_id, voyages.load_port, voyages.discharge_port, voyages.departure_date, voyages.status FROM acme_catalog.docfinder.voyages AS voyages WHERE voyages.vessel_id = 'V0006' ORDER BY voyages.departure_date DESC LIMIT 1"
+    ],
+    "usage_guidance": [
+     "Data question about voyages: plain SQL, no function."
+    ]
+   },
+   {
+    "id": "20000000000000000000000000000002",
+    "question": [
+     "which vessels loaded at Fujairah on their latest voyage"
+    ],
+    "sql": [
+     "WITH latest AS (SELECT voyages.vessel_id, voyages.voyage_id, voyages.load_port, voyages.departure_date, row_number() OVER (PARTITION BY voyages.vessel_id ORDER BY voyages.departure_date DESC) AS rn FROM acme_catalog.docfinder.voyages AS voyages) SELECT vessels.vessel_id, vessels.vessel_name, latest.voyage_id, latest.departure_date FROM latest JOIN acme_catalog.docfinder.vessels AS vessels ON vessels.vessel_id = latest.vessel_id WHERE latest.rn = 1 AND latest.load_port = 'Fujairah' LIMIT 10"
+    ],
+    "usage_guidance": [
+     "List/filter questions across vessels and voyages: plain SQL, limit 10."
+    ]
+   },
+   {
+    "id": "20000000000000000000000000000003",
+    "question": [
+     "where do I find the engine performance report for Nordic Dawn"
+    ],
+    "sql": [
+     "SELECT * FROM acme_catalog.docfinder.find_links_v2('where do I find the engine performance report for Nordic Dawn')"
+    ],
+    "usage_guidance": [
+     "Any request for a link/page/document: pass the user's words VERBATIM as the first argument. The function does its own vessel recognition - do not extract the vessel yourself."
+    ]
+   },
+   {
+    "id": "20000000000000000000000000000004",
+    "question": [
+     "and the crew list for that vessel"
+    ],
+    "sql": [
+     "SELECT * FROM acme_catalog.docfinder.find_links_v2('and the crew list for that vessel', '{\"vesselId\": \"V0006\"}')"
+    ],
+    "usage_guidance": [
+     "Follow-up that names no entity: pass the parameters established earlier as a map, e.g. map('vesselId','V0006') or map('portCode','SGSIN'). Any parameter name is valid."
+    ]
+   },
+   {
+    "id": "20000000000000000000000000000005",
+    "question": [
+     "port restrictions at Rotterdam"
+    ],
+    "sql": [
+     "SELECT * FROM acme_catalog.docfinder.find_links_v2('port restrictions at Rotterdam')"
+    ],
+    "usage_guidance": [
+     "Link request naming a port: same function, words passed through verbatim. The function recognises ports, vessels and voyages alike."
+    ]
+   },
+   {
+    "id": "20000000000000000000000000000006",
+    "question": [
+     "which ports did vessel V0006 discharge at in 2026"
+    ],
+    "sql": [
+     "SELECT v.voyage_id, v.load_port, v.discharge_port, v.departure_date FROM acme_catalog.docfinder.voyages AS v WHERE v.vessel_id = 'V0006' AND year(v.departure_date) = 2026 ORDER BY v.departure_date DESC LIMIT 10"
+    ],
+    "usage_guidance": [
+     "Data question about ports: plain SQL over voyages, no function."
+    ]
+   }
+  ],
+  "text_instructions": [
+   {
+    "id": "30000000000000000000000000000001",
+    "content": [
+     "## PURPOSE\n- Answer analytical questions about Acme vessels, voyages and ports (lists, counts, filters, comparisons) with plain SQL.\n- Find portal links for requests the calling application could not match itself.\n\n## DISAMBIGUATION\n- A request for a link, page, document, policy, process, or a record's information/details/profile: call find_links_v2 with the user's words passed through VERBATIM. Never write or edit URLs yourself; copy the url column. Never say the function is unavailable.\n- A request for a LIST, COUNT, COMPARISON or FILTERED SET across records: plain SQL over vessels, voyages and ports, at most 10 rows unless asked for all.\n- find_links_v2 does its own entity recognition for every parameter domain (vessels, ports, voyages). Do NOT extract entities yourself and do not strip words from the question.\n- When the current message names no entity, pass what was established earlier as the second argument, a JSON object of parameter name to value: '{\"vesselId\":\"V0006\"}', '{\"portCode\":\"SGSIN\"}', or both keys together.\n\n## DATA QUALITY NOTES\n- vessels.vessel_id is the vesselId used in portal URLs; vessels.imo is the 7-digit IMO number.\n- ports.port_code is the portCode used in portal URLs (5-character UN/LOCODE, e.g. SGSIN for Singapore).\n- find_links_v2 returns resolved_params (what it filled in) and missing_params (what it still needs). If missing_params is non-empty the url is NULL - ask for the missing parameter using the status column, never invent a value.\n- It flags a value that is not in the master data in its note column rather than rejecting it.\n\n## Instructions you must follow when providing summaries\n- State the vessel name alongside the vessel_id, and the port name alongside the port_code, whenever you report one.\n- Do not claim a count you did not compute; report the number of rows actually returned."
+    ]
+   }
+  ]
+ }
+}

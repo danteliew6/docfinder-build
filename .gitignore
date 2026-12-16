@@ -1,0 +1,10 @@
+# The deployed app lives in its own PUBLIC repo (the workspace can only deploy Apps from Git,
+# and there is no Git credential for a private repo on it):
+#   github.com/REPLACE_GH_ORG/docfinder-app
+app/
+
+.DS_Store
+__pycache__/
+*.pyc
+.venv/
+env.local.sh
