@@ -35,7 +35,10 @@ variables:
       Leave empty for unbranded sample data.
     default: ""
   portal_host:
-    description: Base URL the generated links point at. Replace with the real portal to make links resolve.
+    description: >-
+      Build-time only. Host prefix written into the generated sample links. The lookup function
+      reads the host back out of navigation_links.url, so once you load a real link catalog this
+      variable stops mattering.
     default: https://portal.example.com
 
 include:
