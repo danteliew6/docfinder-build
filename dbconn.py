@@ -14,6 +14,7 @@ FN_CARRY = os.environ.get("DOCFINDER_FN_CARRY", f"{SCHEMA}.build_links")
 GENIE_SPACE = os.environ.get("DOCFINDER_GENIE_SPACE", "")
 WH = os.environ.get("DATABRICKS_WAREHOUSE_ID", "")
 APP_SP = os.environ.get("DOCFINDER_APP_SP", "")
+APP_NAME = os.environ.get("DOCFINDER_APP_NAME", "")
 
 if not WH:
     raise SystemExit("DATABRICKS_WAREHOUSE_ID is not set - copy env.example.sh and source it")

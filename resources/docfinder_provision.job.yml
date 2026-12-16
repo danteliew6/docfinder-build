@@ -1,0 +1,34 @@
+# Builds everything the app reads: source datasets, link registry, parameter registry, term index,
+# and the two SQL functions. UC functions are not a bundle resource type, so they are created here.
+#
+#   databricks bundle run provision -t dev
+#
+# Re-run after any change to the links or the parameter registry; the index and the derived
+# parameter defaults are both snapshots. Pass --only to repeat a single step, e.g.
+#   databricks bundle run provision -t dev -- --only build_index,deploy_fn
+resources:
+  jobs:
+    provision:
+      name: "[${bundle.target}] docfinder provision"
+      max_concurrent_runs: 1
+      tasks:
+        - task_key: provision
+          environment_key: default
+          spark_python_task:
+            python_file: ../src/provision.py
+            parameters:
+              - --base-dir=${workspace.file_path}
+              - --schema=${var.catalog}.${resources.schemas.docfinder_schema.name}
+              - --warehouse-id=${var.warehouse_id}
+              - --app-name=${var.app_name}
+              - --brand=${var.brand}
+              - --portal-host=${var.portal_host}
+              - --space-title=${var.space_title}
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "2"
+            dependencies:
+              - databricks-sdk
+      queue:
+        enabled: true

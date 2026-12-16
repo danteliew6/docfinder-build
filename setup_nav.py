@@ -1,15 +1,13 @@
-"""Rebuild the link catalog in Acme's shape (url, description, parameters, url_template, keywords) + voyages + param definitions."""
+"""Rebuild the link catalog in the customer's shape (url, description, parameters, url_template, keywords) + voyages."""
 import random, re, time, json
 from datetime import date, timedelta
-from databricks.sdk import WorkspaceClient
+from brand import BRAND, PORTAL, branded
+import dbconn as finder
+
 random.seed(11)
-W = WorkspaceClient(profile="REPLACE_CLI_PROFILE"); WH = "REPLACE_WAREHOUSE_ID"
-S = "acme_catalog.docfinder"; B = "https://portal.acme.example"
-def sql(s, params=None):
-    r = W.statement_execution.execute_statement(statement=s, warehouse_id=WH, wait_timeout="50s")
-    while r.status.state.value in ("PENDING", "RUNNING"): time.sleep(2); r = W.statement_execution.get_statement(r.statement_id)
-    if r.status.state.value != "SUCCEEDED": raise RuntimeError(f"{r.status.error}\n{s[:200]}")
-    return r.result.data_array if r.result and r.result.data_array else []
+S = finder.SCHEMA
+B = PORTAL
+sql = finder.sql
 q = lambda s: "'" + str(s).replace("'", "''") + "'"
 arr = lambda xs: "array(" + ",".join(q(x) for x in xs) + ")"
 
@@ -53,7 +51,7 @@ for lid, url, desc, params, kw, cat in links:
     vals.append(f"({q(lid)},{q(url)},{q(desc)},{arr(params)},{q(tpl)},{arr(kw)},{q(cat)})")
 sql(f"CREATE OR REPLACE TABLE {S}.navigation_links (link_id STRING COMMENT 'Surrogate key (added for the vector index)', url STRING COMMENT 'Base URL', "
     "description STRING, parameters ARRAY<STRING> COMMENT 'Query-string keys the URL needs', url_template STRING COMMENT 'url + ?key1&key2 (keys only, no values)', "
-    "keywords ARRAY<STRING>, category STRING) COMMENT 'Navigation links in Acme shape' TBLPROPERTIES (delta.enableChangeDataFeed = true)")
+    "keywords ARRAY<STRING>, category STRING) COMMENT 'Navigation links in the customer link-registry shape' TBLPROPERTIES (delta.enableChangeDataFeed = true)")
 sql(f"INSERT INTO {S}.navigation_links VALUES {','.join(vals)}")
 sql(f"""CREATE OR REPLACE TABLE {S}.navigation_links_search TBLPROPERTIES (delta.enableChangeDataFeed = true) AS
 SELECT link_id, category, description, concat_ws(', ', keywords) AS keywords_text, concat_ws(', ', parameters) AS parameters_text,
@@ -73,3 +71,31 @@ sql(f"""INSERT INTO {S}.parameter_definitions VALUES
  '^(latest|current|last|recent|active|ongoing|present)?$', 'SELECT 1 FROM {S}.voyages WHERE voyage_id = :value', NULL,
  'For vessel_id {{vesselId}}, which voyage matches: {{hint}}? Return voyage_id plus load_port, discharge_port, departure_date and status.')""")
 print(sql(f"SELECT count(*) FROM {S}.voyages")[0], sql(f"SELECT count(*) FROM {S}.navigation_links")[0], sql(f"SELECT param_name, value_pattern FROM {S}.parameter_definitions"))
+
+
+# --------------------------------------------------------------- title column
+# A real title column, rather than deriving one per query: initcap() mangled acronyms
+# ("Stcw Certificat"), so the default keeps the original casing and only capitalises the
+# first letter. The 20 highest-traffic links get a hand-written title.
+TITLES = {
+ "L050": "Vessel information summary", "L034": "Crew list & certificates", "L035": "Crew change planning",
+ "L006": "Port State Control history", "L007": "Vetting & SIRE 2.0 reports",
+ "L011": "Class certificates & survey status", "L012": "Statutory (flag) certificates",
+ "L014": "Drydock specification & planning", "L016": "Planned maintenance (PMS) jobs",
+ "L017": "Defect list & open repairs", "L019": "Engine performance reports",
+ "L024": "CII rating & attained values", "L025": "EU ETS emissions & allowances",
+ "L026": "Bunker & fuel consumption reports", "L039": "Purchase requisition process",
+ "L043": "IT service desk & connectivity", "L044": "Cyber security policy", "L051": "Voyage details",
+ "L052": "Statement of Facts & laytime", "L053": "Cargo documents (B/L, manifest)",
+}
+try:
+    sql(f"ALTER TABLE {S}.navigation_links ADD COLUMNS (title STRING COMMENT 'Human-facing link title shown to users')")
+except RuntimeError as e:
+    if "already exists" not in str(e).lower():
+        raise
+sql(f"""UPDATE {S}.navigation_links SET title = concat(
+  upper(substr(trim(regexp_extract(description, '^([^:.,]{{6,58}})', 1)), 1, 1)),
+  substr(trim(regexp_extract(description, '^([^:.,]{{6,58}})', 1)), 2))""")
+for lid, title in TITLES.items():
+    sql(f"UPDATE {S}.navigation_links SET title = {q(title)} WHERE link_id = {q(lid)}")
+print("titles set:", sql(f"SELECT count(*) FROM {S}.navigation_links WHERE title IS NOT NULL"))

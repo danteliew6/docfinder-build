@@ -1,0 +1,8 @@
+resources:
+  schemas:
+    docfinder_schema:
+      catalog_name: ${var.catalog}
+      name: ${var.schema}
+      comment: >-
+        Document finder: link registry, curated term index, parameter registry and the synthetic
+        source datasets the parameters resolve against.

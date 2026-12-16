@@ -1,22 +1,11 @@
-"""Create synthetic Acme doc-finder tables in acme_catalog.docfinder."""
+"""Create the synthetic source datasets for the doc finder (vessels, voyages, certificates, assets)."""
 import json, random
-from databricks.sdk import WorkspaceClient
+from brand import BRAND, PORTAL, branded
+import dbconn as finder
 
 random.seed(8)
-W = WorkspaceClient(profile="REPLACE_CLI_PROFILE")
-WH = "REPLACE_WAREHOUSE_ID"
-S = "acme_catalog.docfinder"
-
-
-def sql(stmt):
-    r = W.statement_execution.execute_statement(statement=stmt, warehouse_id=WH, wait_timeout="50s")
-    while r.status.state.value in ("PENDING", "RUNNING"):
-        import time; time.sleep(2); r = W.statement_execution.get_statement(r.statement_id)
-    if r.status.state.value != "SUCCEEDED":
-        raise RuntimeError(f"{r.status.error}\n{stmt[:300]}")
-    return r
-
-
+S = finder.SCHEMA
+sql = finder.sql
 def q(s):
     return "'" + str(s).replace("'", "''") + "'"
 
@@ -30,7 +19,7 @@ types = [("Product Tanker MR", 50000, "Clean Petroleum Products"), ("Product Tan
          ("Suezmax", 158000, "Crude Oil"), ("Gas Carrier", 40000, "LPG")]
 flags = ["Marshall Islands", "Liberia", "Singapore", "Panama", "Hong Kong", "Malta"]
 classes = ["DNV", "ABS", "Lloyd's Register", "BV", "ClassNK"]
-managers = ["Acme Ship Management Singapore", "Acme Ship Management Dubai", "Acme Ship Management London"]
+managers = [branded(f"Ship Management {c}") for c in ("Singapore", "Dubai", "London")]
 names, vessels = set(), []
 imo = 9400000
 while len(vessels) < 120:
@@ -38,11 +27,11 @@ while len(vessels) < 120:
     if n in names: continue
     names.add(n); imo += random.randint(3, 900)
     t = random.choice(types)
-    vessels.append(dict(vessel_id=f"V{len(vessels)+1:04d}", imo=str(imo), vessel_name="Acme " + n if len(vessels) % 3 == 0 else n,
+    vessels.append(dict(vessel_id=f"V{len(vessels)+1:04d}", imo=str(imo), vessel_name=branded(n) if (BRAND and len(vessels) % 3 == 0) else n,
                         vessel_type=t[0], dwt=int(t[1] * random.uniform(.95, 1.05)), cargo_class=t[2],
                         flag=random.choice(flags), class_society=random.choice(classes),
                         manager=random.choice(managers), built_year=random.randint(2008, 2024),
-                        fleet=random.choice(["Acme Product Tankers", "Acme Chemicals", "Acme Crude", "Acme Gas"]),
+                        fleet=random.choice([branded(f) for f in ("Product Tankers", "Chemicals", "Crude", "Gas")]),
                         status=random.choices(["In service", "Drydock", "Laid up"], [88, 9, 3])[0],
                         sms_vessel_ref=f"SMS-{random.randint(10000,99999)}"))
 
@@ -79,7 +68,7 @@ L = []
 def add(title, desc, kw, cat, url, scope="vessel", aud="All staff"):
     L.append(dict(title=title, desc=desc, kw=kw, cat=cat, url=url, scope=scope, aud=aud))
 
-B = "https://portal.acme.example"
+B = PORTAL
 # Safety & SMS
 add("Vessel Safety Management System (SMS) Manual", "Controlled copy of the Safety Management System manual for a specific vessel, including ISM Code procedures and master's responsibility.", ["SMS", "ISM", "safety manual", "procedures", "master's authority"], "Safety & Compliance", f"{B}/sms/{{sms_ref}}/manual")
 add("Emergency Response Plan - Vessel", "Vessel-specific emergency response and contingency plans: fire, collision, grounding, oil spill, abandon ship and man overboard.", ["emergency", "ERP", "contingency", "fire", "SOPEP", "abandon ship"], "Safety & Compliance", f"{B}/sms/{{sms_ref}}/emergency-plan")

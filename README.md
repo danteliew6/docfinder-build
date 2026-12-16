@@ -1,87 +1,138 @@
-# Document Finder — build, SQL and docs
+# Document Finder — deployable prototype
 
-Chat-based retrieval of internal documentation links, where links are **dynamic**: they carry query
-parameters (a vessel, a port, a voyage) that must be resolved from other source datasets and
-substituted into a URL **deterministically** — never written by a language model.
+Chat-based retrieval of internal documentation links, where the links are **dynamic**: they carry
+parameters (a vessel, a port, a voyage) that must be resolved from other datasets and substituted
+into a URL **deterministically** — never written by a language model.
 
-Built on Databricks: a curated pattern index in Unity Catalog answers the common case in about a
-second with no model inference at all, and a Genie space handles analytical questions and phrasings
-the index does not recognise.
+This bundle deploys the prototype into your own workspace: synthetic data, the SQL functions, and a
+Genie space wired to them. You test it by asking the Genie space questions.
 
-> **Anonymised mirror.** This repository is generated from a working copy by `anonymise.py`. Customer
-> name, workspace identifiers and the deployed app's details are replaced with `REPLACE_*` placeholders
-> and a fictional `acme` namespace. Do not expect `REPLACE_WAREHOUSE_ID` to be a real value — set your
-> own, see below. Edits made directly here are overwritten on the next regeneration.
+> Everything here is **synthetic sample data** against a fake portal host, so the links do not
+> resolve. The point is to see that the right link is found and the right parameters are filled in.
 
-## The idea in one table
+## Deploy
+
+Requires the [Databricks CLI](https://docs.databricks.com/dev-tools/cli/install.html) and a profile
+with rights to create a schema, a job and a Genie space.
+
+```bash
+# 1. data and functions first - Genie validates a space's tables at creation time,
+#    so the space cannot exist until the tables do
+databricks bundle deploy -t dev -p <profile> \
+  --var="catalog=<your_catalog>" --select docfinder_schema --select provision
+
+# 2. build the synthetic data, the term index and the two SQL functions
+databricks bundle run provision -t dev -p <profile> --var="catalog=<your_catalog>"
+
+# 3. create the Genie space, now that its tables exist
+databricks bundle deploy -t dev -p <profile> --var="catalog=<your_catalog>"
+```
+
+Defaults: schema `docfinder`, warehouse looked up by the name `Serverless Starter Warehouse`.
+Override with `--var="schema=..."` and `--var="warehouse_id=..."`. In `-t dev` the schema name is
+prefixed per user, which is why everything references the schema resource rather than the variable.
+
+Remove everything again with `databricks bundle destroy -t dev -p <profile>`.
+
+## Test it
+
+Open the Genie space (**Fleet, Voyage & Port Lookup**) and ask:
+
+| Ask | What it shows |
+|---|---|
+| `crew list for Gulf Star` | vessel name resolved to an id, URL built |
+| `port restrictions at Rotterdam` | a **second, unrelated** parameter domain |
+| `port call checklist for Gulf Star at Singapore` | **two domains resolved from one sentence**, one URL |
+| `what's my current vessel information, the id is 123` | a bare id accepted, and flagged as not in master data |
+| `port call schedule` | parameter missing → it asks, and returns **no URL** |
+| `voyage details for Gulf Star` | a dependent parameter defaulted to the latest voyage |
+| `how many vessels are in drydock` | a data question: plain SQL, no link lookup |
+
+The `url` column is the deliverable. `status` is `ready` or `needs_input: …`, `resolved_params` shows
+what was filled in, and `missing_params` what was not. A link with a missing parameter returns a NULL
+url on purpose — the system never invents a value to make a URL look complete.
+
+You can also call the function directly:
+
+```sql
+SELECT * FROM <catalog>.<schema>.find_links_v2('port restrictions at Rotterdam');
+SELECT * FROM <catalog>.<schema>.find_links_v2('and the crew list', '{"vesselId":"V0006"}');
+```
+
+## What gets created
+
+| Object | Purpose |
+|---|---|
+| `navigation_links` | the link registry: url, parameters, url_template, keywords, category, title |
+| `link_terms` | inverted term index (keywords, curated aliases, title, description), IDF-weighted |
+| `param_config` | per-parameter recognition rules: trigger words, value pattern, dependencies |
+| `param_entities` | alias → canonical value, for every parameter domain |
+| `param_derived` | materialised defaults for dependent parameters (e.g. latest voyage per vessel) |
+| `vessels`, `voyages`, `ports` | synthetic source datasets the parameters resolve against |
+| `find_links_v2` | find the link, resolve its parameters, build the URL — one SQL call |
+| `build_links` | re-point already-shown links when a follow-up moves a parameter |
+| Genie space | analytical questions, plus link lookup through the registered function |
+
+## Why it is built this way
+
+Finding the document and filling in the record are separate problems, so they are separate tables:
 
 | Finding the document | Filling in the record |
 |---|---|
-| `link_terms` — IDF-weighted inverted index over keywords, curated aliases, title, description | `param_entities` — alias → canonical value, for every parameter domain |
-| Fuzzy, ranked, vocabulary-driven | Exact, keyed, schema-driven |
+| `link_terms` — fuzzy, ranked, vocabulary-driven | `param_entities` — exact, keyed, schema-driven |
 | Knows nothing about parameters | Knows nothing about documents |
 
-Keeping those apart is what makes a new parameter domain a **data** change. No parameter name appears
-anywhere in the code — recognition rules live in `param_config`, dependent defaults in `param_derived`.
-Proven across two unrelated domains (`vesselId`, `portCode`) plus a derived one (`voyageId`); adding the
-second changed zero lines of function logic.
+Because of that split, **no parameter name appears anywhere in the code**. Recognition rules are rows
+in `param_config`, values are rows in `param_entities`. Adding a parameter domain is a data change:
+`portCode` was added to a vessel-only system without changing a line of function logic.
+
+## White-labelling
+
+Sample data is unbranded by default. To brand it and point links at a real portal:
+
+```bash
+--var="brand=Acme" --var="portal_host=https://portal.acme.com" --var="space_title=Acme Lookup"
+```
 
 ## Layout
 
 ```
-sql/find_links_v2.sql   retrieval + parameter resolution + URL build   <- source of truth
-sql/build_links.sql     follow-up path: re-point shown links when a parameter moves
-setup_params.py         param_config, param_entities, param_derived, source data, domain links
-build_index_v2.py       link_terms (the inverted index + curated alias layer)
-deploy_fn.py            deploy both functions and RE-GRANT (see gotcha)
-update_genie.py         Genie space configuration (escalation target)
-test_params.py          17-case check across both parameter domains
-setup_data.py           synthetic source datasets
-setup_nav.py            the link registry
-restructure.py          one-off: added the title column
-build_index.py          v1 index (superseded, kept for history)
-eval_search.py          v1 retrieval eval (superseded)
-APP_CONTEXT.md          full technical context: data model, routing, measurements, gotchas
-SLIDE_CONTEXT.md        customer-deck content and talking points
-diagrams/architecture.* D2 source and rendered architecture diagram
+databricks.yml                  bundle definition and variables
+resources/docfinder.schema.yml  the Unity Catalog schema
+resources/docfinder.genie.yml   the Genie space, including its full configuration
+resources/*.job.yml             the provisioning job
+src/provision.py                runs the build steps in order
+sql/find_links_v2.sql           retrieval + parameter resolution + URL build
+sql/build_links.sql             follow-up path
+setup_data.py, setup_nav.py     synthetic datasets and the link registry
+setup_params.py                 parameter registry and the port domain
+build_index_v2.py               the term index
+deploy_fn.py                    deploys both functions (and re-grants - see below)
+test_params.py                  17-case check across both parameter domains
+APP_CONTEXT.md                  full technical context, measurements and gotchas
 ```
 
-The deployed app (FastAPI + chat UI) is a **separate repository** — it has to be, because the workspace
-can only deploy Apps from Git. This repo holds everything else.
+Scripts also run standalone: `cp env.example.sh env.local.sh`, fill it in, `source` it, then run them
+in the order listed in `src/provision.py`.
 
-## Running it
-
-```bash
-cp env.example.sh env.local.sh    # then fill in your own values
-source env.local.sh
-
-python3 setup_params.py     # parameter layer + source data + links
-python3 build_index_v2.py   # link_terms  (needs the links to exist first)
-python3 deploy_fn.py        # both SQL functions + re-grant to the app service principal
-python3 update_genie.py     # Genie space config
-python3 test_params.py      # verify
-```
-
-Order matters: the index is built from the links, and the functions read both.
-
-## Gotchas worth knowing before you change anything
+## Gotchas worth knowing
 
 - **`CREATE OR REPLACE FUNCTION` silently wipes `EXECUTE` grants.** `deploy_fn.py` re-grants every
-  time; skipping it takes the app down with `INSUFFICIENT_PERMISSIONS`.
-- **Genie cannot register a function that takes a `MAP`** — *"certified answer argument type is not
-  supported: map"*. It fails at query time with the space marked invalid, not when you save it. The
-  conversation context is therefore a JSON string parsed with `from_json`.
-- **Normalise dictionary aliases exactly the way query text is normalised.** Storing `voy-2026-0018`
-  while the normaliser produced `voy 2026 0018` made known ids fall through to the bare-literal path and
-  report "not in master data" — a wrong answer, not an error.
-- `serialized_space` requires `data_sources.tables` sorted by `identifier` *and* `column_configs` sorted
+  time. Anything calling these functions loses access otherwise.
+- **Genie rejects a space whose tables do not exist, and a space with no tables at all** — hence the
+  three-step deploy above.
+- **Genie cannot register a function that takes a `MAP`** (*"certified answer argument type is not
+  supported: map"*), and it fails at query time with the space marked invalid, not when you save it.
+  Conversation context is therefore a JSON string parsed with `from_json`.
+- **Normalise dictionary aliases the way query text is normalised.** Storing `voy-2026-0018` while the
+  normaliser produced `voy 2026 0018` made known ids fall through to the literal path and get reported
+  as "not in master data" — a wrong answer, not an error.
+- `serialized_space` requires `data_sources.tables` sorted by `identifier` and `column_configs` sorted
   by `column_name`.
-- A **non-foldable** regex works in `RLIKE` (pattern taken from a column), and higher-order function
-  lambdas can reference outer columns. That is what lets recognition rules live in a table.
+- A serverless Python task has no `__file__`; the job passes `${workspace.file_path}` instead.
 
-## Status
+## Not included
 
-Synthetic data throughout. Accuracy figures in the docs (routing 27/27, resolution 17/17) are from a
-**self-written** test set, not real user logs — the architecture claim is solid, the accuracy number is
-not yet evidence. See `APP_CONTEXT.md` §11 for what is deliberately not done, including the
-access-control work that becomes blocking before any personal-data parameter domain.
+A chat UI. The prototype is exercised through Genie and direct SQL. Accuracy figures quoted in
+`APP_CONTEXT.md` come from a **self-written** test set, not real user logs — the architecture claim is
+solid, the accuracy number is not yet evidence.

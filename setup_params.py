@@ -12,6 +12,7 @@ Adding a parameter domain is now a DATA change (rows in these three tables), not
 Second domain proved here: portCode - a geographic entity, different source table, different
 value shape (UN/LOCODE, 5 alpha) and no bare-literal fallback at all.
 """
+from brand import BRAND, PORTAL
 import dbconn as finder
 
 S = finder.SCHEMA
@@ -99,14 +100,22 @@ LINKS = [
 finder.sql(f"DELETE FROM {S}.navigation_links WHERE link_id IN ('L032','L054','L055','L056','L057','L058')")
 finder.sql(f"INSERT INTO {S}.navigation_links (link_id, url, description, parameters, url_template, keywords, category, title) VALUES " +
            ",".join(
-               f"({q(lid)},{q('https://portal.acme.example/' + path)},{q(desc)},{arr(params)},"
-               f"{q('https://portal.acme.example/' + path + '?' + '&'.join(params))},{arr(kw)},{q(cat)},{q(title)})"
+               f"({q(lid)},{q(PORTAL + '/' + path)},{q(desc)},{arr(params)},"
+               f"{q(PORTAL + '/' + path + '?' + '&'.join(params))},{arr(kw)},{q(cat)},{q(title)})"
                for lid, path, params, title, desc, kw, cat in LINKS))
 
 # --------------------------------------------------------------- param_entities (all domains)
 # Aliases are stored already normalised the same way the query text is (lowercase, every run of
 # non-alphanumerics collapsed to a single space). Without this, a punctuated id such as
 # VOY-2026-0018 becomes "voy 2026 0018" in the query and never matches a hyphenated alias.
+# When the data is branded ("<Brand> Gulf Star"), people say the short name - so index that too.
+# Unbranded data has no prefix to strip, and this union is omitted entirely.
+SHORT_NAME_ALIAS = ("" if not BRAND else f"""
+UNION ALL SELECT 'vesselId', vessel_id,
+       lower(regexp_replace(vessel_name, '(?i)^{BRAND} ', '')), 'name_short',
+       concat(vessel_name, ' (IMO ', imo, ')'), 1.0
+FROM {S}.vessels WHERE vessel_name RLIKE '(?i)^{BRAND} '""")
+
 finder.sql(f"""CREATE OR REPLACE TABLE {S}.param_entities
 COMMENT 'Entity dictionary: normalised surface alias -> canonical parameter value, for every parameter domain. Deterministic recognition, no LLM and no embeddings.' AS
 SELECT param_name, canonical_value, alias, min(alias_type) AS alias_type,
@@ -122,8 +131,7 @@ FROM (
   FROM {S}.vessels
 UNION ALL SELECT 'vesselId', vessel_id, imo, 'imo', concat(vessel_name, ' (IMO ', imo, ')'), 3.0 FROM {S}.vessels
 UNION ALL SELECT 'vesselId', vessel_id, lower(vessel_name), 'name', concat(vessel_name, ' (IMO ', imo, ')'), 2.0 FROM {S}.vessels
-UNION ALL SELECT 'vesselId', vessel_id, lower(regexp_replace(vessel_name, '(?i)^acme ', '')), 'name_short',
-       concat(vessel_name, ' (IMO ', imo, ')'), 1.0 FROM {S}.vessels WHERE vessel_name RLIKE '(?i)^acme '
+{SHORT_NAME_ALIAS}
 -- portCode
 UNION ALL SELECT 'portCode', port_code, lower(port_code), 'locode', concat(port_name, ', ', country), 3.0 FROM {S}.ports
 UNION ALL SELECT 'portCode', port_code, lower(port_name), 'name', concat(port_name, ', ', country), 2.0 FROM {S}.ports
